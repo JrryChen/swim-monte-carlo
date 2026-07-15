@@ -89,6 +89,21 @@ def print_odds(results: list[SimResult], winning_times: np.ndarray) -> None:
     print(f"  Projected winning time: {np.mean(winning_times):.3f}s  (median {np.median(winning_times):.3f}s)")
 
 
+def _plot_one_model(ax, m: RaceModel, x: np.ndarray, color, extra_marker: float | None = None) -> np.ndarray:
+    """Plot one swimmer's ex-Gaussian PDF + mean line, optionally with an extra vertical marker."""
+    sigma_n = float(np.sqrt(max(m.sigma**2 - m.tau**2, 1e-9)))
+    K = m.tau / sigma_n if m.tau > 0 else 1e-6
+    pdf = exponnorm.pdf(x, K=K, loc=m.mu - m.tau, scale=sigma_n)
+
+    ax.plot(x, pdf, color=color, linewidth=1.8, label=f"{m.name}  (μ={m.mu:.3f}s)")
+    ax.axvline(m.mu, color=color, linewidth=0.9, linestyle="--", alpha=0.7)
+    if extra_marker is not None:
+        ax.axvline(extra_marker, color=color, linewidth=1.6, linestyle=":", alpha=0.9)
+        ax.text(extra_marker, ax.get_ylim()[1], f"{extra_marker:.2f}s", color=color,
+                fontsize=7, rotation=90, ha="right", va="top")
+    return pdf
+
+
 def show_distributions(
     models: list[RaceModel],
     event_name: str = "Men's 50m Freestyle",
@@ -105,22 +120,45 @@ def show_distributions(
     fig, ax = plt.subplots(figsize=(12, 8))
     colors = plt.cm.tab10.colors
 
-    pdfs = []
     for i, m in enumerate(sorted_models):
-        sigma_n = float(np.sqrt(max(m.sigma**2 - m.tau**2, 1e-9)))
-        K = m.tau / sigma_n if m.tau > 0 else 1e-6
-        pdfs.append(exponnorm.pdf(x, K=K, loc=m.mu - m.tau, scale=sigma_n))
-
-    y_max = max(pdf.max() for pdf in pdfs)
-
-    for i, (m, pdf) in enumerate(zip(sorted_models, pdfs)):
-        color = colors[i % len(colors)]
-        ax.plot(x, pdf, color=color, linewidth=1.8, label=f"{m.name}  (μ={m.mu:.3f}s)")
-        ax.axvline(m.mu, color=color, linewidth=0.9, linestyle="--", alpha=0.7)
+        _plot_one_model(ax, m, x, colors[i % len(colors)])
 
     ax.set_xlabel("Race Time (s)")
     ax.set_ylabel("Probability Density")
     ax.set_title(f"2024 Paris Olympics — {event_name} Final\nSwimmer Time Distributions (Ex-Gaussian)")
+    ax.legend(fontsize=8, loc="upper right")
+    plt.tight_layout()
+    os.makedirs(output_dir, exist_ok=True)
+    path = os.path.join(output_dir, "distributions.png")
+    fig.savefig(path, dpi=150)
+    print(f"Distributions chart saved to {path}")
+    plt.show()
+
+
+def show_distributions_with_markers(
+    models: list[RaceModel],
+    markers: dict[str, float],
+    event_name: str = "Men's 50m Freestyle",
+    output_dir: str = RESULTS_DIR,
+) -> None:
+    """Like show_distributions, but draws a dotted vertical marker (e.g. an
+    Enhanced Games time) at markers[model.name] for each swimmer that has one."""
+    sorted_models = sorted(models, key=lambda m: m.mu)
+
+    marker_vals = list(markers.values())
+    x_min = min(min(m.pb for m in sorted_models), min(marker_vals, default=np.inf)) - 0.3
+    x_max = max(max(m.mu for m in sorted_models), max(marker_vals, default=-np.inf)) + 1.2
+    x = np.linspace(x_min, x_max, 500)
+
+    fig, ax = plt.subplots(figsize=(12, 8))
+    colors = plt.cm.tab10.colors
+
+    for i, m in enumerate(sorted_models):
+        _plot_one_model(ax, m, x, colors[i % len(colors)], extra_marker=markers.get(m.name))
+
+    ax.set_xlabel("Race Time (s)")
+    ax.set_ylabel("Probability Density")
+    ax.set_title(f"{event_name}\nClean-History Distributions (Ex-Gaussian) vs. Enhanced Games Time")
     ax.legend(fontsize=8, loc="upper right")
     plt.tight_layout()
     os.makedirs(output_dir, exist_ok=True)
